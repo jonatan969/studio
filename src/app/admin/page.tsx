@@ -5,7 +5,9 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser, useFirestore, useMemoFirebase, useDoc, useCollection } from '@/firebase';
 import { PageHeader } from '@/components/page-header';
-import { Loader2, PlusCircle, Save, Trash2, Edit } from 'lucide-react';
+import { Loader2, PlusCircle, Save, Trash2, Edit, XCircle } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { isAdmin, isStaff, ROLE_LABELS } from '@/lib/permissions';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
@@ -16,8 +18,8 @@ import { useForm, useFieldArray, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useToast } from '@/hooks/use-toast';
-import { doc, setDoc, writeBatch, collection, query, where, getDocs } from 'firebase/firestore';
-import type { Character, SuperArt, Room } from '@/lib/types';
+import { doc, setDoc, updateDoc, arrayUnion, writeBatch, collection, query, where, getDocs } from 'firebase/firestore';
+import type { Character, SuperArt, Room, User as AppUser, UserRole } from '@/lib/types';
 import { v4 as uuidv4 } from 'uuid';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -64,7 +66,23 @@ export default function AdminPage() {
         collection(firestore, 'rooms'),
         where('phase', 'in', ['FINISHED', 'CANCELED'])
     ) : null, [firestore]);
-    const { data: closedRooms, isLoading: isLoadingClosedRooms, forceRefetch: refetchClosedRooms } = useCollection<Room>(closedRoomsQuery);
+    const { data: closedRooms, isLoading: isLoadingClosedRooms } = useCollection<Room>(closedRoomsQuery);
+
+    // Query for active rooms (staff can close any of them)
+    const activeRoomsQuery = useMemoFirebase(() => firestore ? query(
+        collection(firestore, 'rooms'),
+        where('phase', 'in', ['PREP', 'COIN_FLIP', 'DRAFTING', 'SUPER_ART', 'REVEAL'])
+    ) : null, [firestore]);
+    const { data: activeRooms, isLoading: isLoadingActiveRooms } = useCollection<Room>(activeRoomsQuery);
+
+    // Users list, only loaded for admins (to manage ranks)
+    const canManageKits = isAdmin(user);
+    const usersQuery = useMemoFirebase(
+        () => (firestore && canManageKits ? collection(firestore, 'users') : null),
+        [firestore, canManageKits]
+    );
+    const { data: users, isLoading: isLoadingUsers } = useCollection<AppUser>(usersQuery);
+    const sortedUsers = [...(users || [])].sort((a, b) => (a.nickname || '').localeCompare(b.nickname || ''));
 
 
     const { register, control, handleSubmit, reset, formState: { errors } } = useForm<CharacterFormData>({
@@ -84,10 +102,34 @@ export default function AdminPage() {
     });
 
     useEffect(() => {
-        if (!isUserLoading && (!user || user.role !== 'admin')) {
+        if (!isUserLoading && !isStaff(user)) {
             router.push('/dashboard');
         }
     }, [user, isUserLoading, router]);
+
+    const handleCloseRoom = async (room: Room) => {
+        if (!firestore || !room.id) return;
+        try {
+            await updateDoc(doc(firestore, 'rooms', room.id), {
+                phase: 'CANCELED',
+                turnEndsAt: null,
+                log: arrayUnion(`La sala fue cerrada por ${ROLE_LABELS[user?.role || 'user'].toLowerCase()} ${user?.nickname || user?.displayName || ''}.`.trim()),
+            });
+            toast({ title: 'Sala cerrada', description: `La sala "${room.name}" ha sido cerrada.` });
+        } catch (error: any) {
+            toast({ variant: 'destructive', title: 'Error al cerrar la sala', description: error.message });
+        }
+    };
+
+    const handleChangeRole = async (targetUser: AppUser & { id: string }, role: UserRole) => {
+        if (!firestore || !canManageKits) return;
+        try {
+            await updateDoc(doc(firestore, 'users', targetUser.id), { role });
+            toast({ title: 'Rango actualizado', description: `${targetUser.nickname} ahora es ${ROLE_LABELS[role]}.` });
+        } catch (error: any) {
+            toast({ variant: 'destructive', title: 'Error al cambiar el rango', description: error.message });
+        }
+    };
 
     const handleOpenForm = (character: Character | null) => {
         setEditingCharacter(character);
@@ -198,7 +240,6 @@ export default function AdminPage() {
         try {
             await deleteRoomAndSubcollections(roomId);
             toast({ title: 'Sala eliminada', description: `La sala ${roomId} ha sido eliminada.` });
-            refetchClosedRooms();
         } catch (error: any) {
             toast({ variant: 'destructive', title: 'Error al eliminar la sala', description: error.message });
         }
@@ -214,7 +255,6 @@ export default function AdminPage() {
                 }
             }
             toast({ title: 'Limpieza Completa', description: `${closedRooms.length} salas cerradas han sido eliminadas.` });
-            refetchClosedRooms();
         } catch (error: any) {
             toast({ variant: 'destructive', title: 'Error en la limpieza masiva', description: error.message });
         } finally {
@@ -223,7 +263,7 @@ export default function AdminPage() {
     };
 
 
-    if (isUserLoading || !user || user.role !== 'admin' || isGameDataLoading) {
+    if (isUserLoading || !user || !isStaff(user) || isGameDataLoading) {
         return (
             <div className="flex h-screen w-full items-center justify-center">
                 <Loader2 className="h-8 w-8 animate-spin" />
@@ -240,8 +280,8 @@ export default function AdminPage() {
             <PageHeader />
             <main className="flex-1 container py-4 sm:py-8">
                 <div className="flex items-center justify-between mb-6 sm:mb-8">
-                    <h1 className="font-headline text-3xl sm:text-4xl font-bold">Panel de Administración</h1>
-                    <Dialog open={isFormOpen} onOpenChange={setFormOpen}>
+                    <h1 className="font-headline text-3xl sm:text-4xl font-bold">{canManageKits ? "Panel de Administración" : "Panel de Moderación"}</h1>
+                    {canManageKits && (<Dialog open={isFormOpen} onOpenChange={setFormOpen}>
                         <DialogTrigger asChild>
                             <Button onClick={() => handleOpenForm(null)}>
                                 <PlusCircle className="mr-2 h-4 w-4" />
@@ -325,8 +365,39 @@ export default function AdminPage() {
                                 </DialogFooter>
                             </form>
                         </DialogContent>
-                    </Dialog>
+                    </Dialog>)}
                 </div>
+
+                <Card className="mb-6 sm:mb-8">
+                    <CardHeader>
+                        <CardTitle>Salas Activas</CardTitle>
+                        <CardDescription>
+                            Cierra cualquier sala en curso. Los jugadores dentro verán que el draft fue cancelado.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {isLoadingActiveRooms ? (
+                            <Loader2 className="animate-spin" />
+                        ) : !activeRooms || activeRooms.length === 0 ? (
+                            <p>No hay salas activas.</p>
+                        ) : (
+                            <div className="space-y-2">
+                                {activeRooms.map(room => (
+                                    <div key={room.id} className="flex items-center justify-between gap-2 p-2 rounded-md border">
+                                        <div className="min-w-0">
+                                            <p className="font-semibold truncate">{room.name}</p>
+                                            <p className="text-sm text-muted-foreground truncate">{room.team1Name} vs {room.team2Name} - Estado: {room.phase}</p>
+                                        </div>
+                                        <Button variant="destructive" size="sm" onClick={() => handleCloseRoom(room)}>
+                                            <XCircle className="mr-2 h-4 w-4" />
+                                            Cerrar
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
 
                  <Card className="mb-6 sm:mb-8">
                     <CardHeader>
@@ -368,7 +439,7 @@ export default function AdminPage() {
                     </CardFooter>
                 </Card>
 
-                <Card>
+                {canManageKits && (<Card>
                     <CardHeader>
                         <CardTitle>Gestión de Personajes y Super Arts</CardTitle>
                         <CardDescription>
@@ -422,7 +493,53 @@ export default function AdminPage() {
                             </Accordion>
                         )}
                     </CardContent>
+                </Card>)}
+
+                {canManageKits && (
+                <Card className="mt-6 sm:mt-8">
+                    <CardHeader>
+                        <CardTitle>Usuarios y Rangos</CardTitle>
+                        <CardDescription>
+                            Los moderadores pueden crear y cerrar salas, pero no editar personajes ni Super Arts.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        {isLoadingUsers ? (
+                            <Loader2 className="animate-spin" />
+                        ) : sortedUsers.length === 0 ? (
+                            <p>No hay usuarios registrados.</p>
+                        ) : (
+                            <div className="space-y-2">
+                                {sortedUsers.map(u => {
+                                    const role: UserRole = u.role || 'user';
+                                    const isLocked = role === 'admin' || u.id === user.uid;
+                                    return (
+                                        <div key={u.id} className="flex items-center justify-between gap-2 p-2 rounded-md border">
+                                            <div className="min-w-0">
+                                                <p className="font-semibold truncate">{u.nickname || 'Sin nombre'}</p>
+                                                <p className="text-sm text-muted-foreground truncate">{u.email}</p>
+                                            </div>
+                                            {isLocked ? (
+                                                <Badge variant={role === 'admin' ? 'default' : 'secondary'}>{ROLE_LABELS[role]}</Badge>
+                                            ) : (
+                                                <Select value={role} onValueChange={(value) => handleChangeRole(u, value as UserRole)}>
+                                                    <SelectTrigger className="w-[150px]">
+                                                        <SelectValue />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="user">{ROLE_LABELS.user}</SelectItem>
+                                                        <SelectItem value="moderator">{ROLE_LABELS.moderator}</SelectItem>
+                                                    </SelectContent>
+                                                </Select>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </CardContent>
                 </Card>
+                )}
             </main>
         </div>
     );

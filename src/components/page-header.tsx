@@ -16,6 +16,7 @@ import { Button } from './ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { ChevronDown, LogOut, User as UserIcon, Shield } from 'lucide-react';
 import { useAuth, useUser } from '@/firebase';
+import { isAdmin, isStaff } from '@/lib/permissions';
 
 export function PageHeader() {
   const router = useRouter();
@@ -67,10 +68,10 @@ export function PageHeader() {
                     </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  {user.role === 'admin' && (
+                  {isStaff(user) && (
                     <DropdownMenuItem onSelect={() => router.push('/admin')} className="cursor-pointer">
                       <Shield className="mr-2 h-4 w-4" />
-                      <span>Admin Panel</span>
+                      <span>{isAdmin(user) ? 'Panel de Administración' : 'Panel de Moderación'}</span>
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem onSelect={() => router.push('/profile')} className="cursor-pointer">

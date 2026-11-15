@@ -13,6 +13,7 @@ import { PlaceHolderImages } from '@/lib/placeholder-images';
 import { useUser, useCollection, useFirestore, useMemoFirebase } from '@/firebase';
 import { collection, query, where } from 'firebase/firestore';
 import type { Room } from '@/lib/types';
+import { isStaff } from '@/lib/permissions';
 
 
 export default function DashboardPage() {
@@ -88,10 +89,12 @@ export default function DashboardPage() {
       <main className="flex-1 container py-4 sm:py-8">
         <div className="flex items-center justify-between mb-6 sm:mb-8">
           <h1 className="font-headline text-3xl sm:text-4xl font-bold">Lobby de Salas</h1>
-          <Button onClick={handleCreateRoom} className="font-bold">
-            <PlusCircle className="mr-2 h-4 w-4" />
-            Crear Sala
-          </Button>
+          {isStaff(user) && (
+            <Button onClick={handleCreateRoom} className="font-bold">
+              <PlusCircle className="mr-2 h-4 w-4" />
+              Crear Sala
+            </Button>
+          )}
         </div>
 
         {isLoadingRooms && (
@@ -105,7 +108,11 @@ export default function DashboardPage() {
         {!isLoadingRooms && (!rooms || rooms.length === 0) && (
             <div className="text-center py-16 border-2 border-dashed rounded-lg">
                 <h2 className="text-2xl font-semibold">No hay salas disponibles</h2>
-                <p className="text-muted-foreground mt-2">¿Por qué no creas una y empiezas la batalla?</p>
+                <p className="text-muted-foreground mt-2">
+                  {isStaff(user)
+                    ? '¿Por qué no creas una y empiezas la batalla?'
+                    : 'Espera a que un administrador o moderador cree una sala.'}
+                </p>
             </div>
         )}
 

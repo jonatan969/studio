@@ -15,6 +15,7 @@ import { useUser, useAuth, useFirestore } from '@/firebase';
 import { updateProfile } from 'firebase/auth';
 import { doc, updateDoc } from 'firebase/firestore';
 import { Badge } from '@/components/ui/badge';
+import { ROLE_LABELS } from '@/lib/permissions';
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -104,7 +105,7 @@ export default function ProfilePage() {
           <CardHeader>
             <div className='flex items-center justify-between'>
                 <CardTitle className="font-headline text-2xl sm:text-3xl">Tu Perfil</CardTitle>
-                {user.role === 'admin' && <Badge>Administrador</Badge>}
+                {(user.role === 'admin' || user.role === 'moderator') && <Badge variant={user.role === 'admin' ? 'default' : 'secondary'}>{ROLE_LABELS[user.role]}</Badge>}
             </div>
             <CardDescription>Ve y edita la información de tu perfil.</CardDescription>
           </CardHeader>

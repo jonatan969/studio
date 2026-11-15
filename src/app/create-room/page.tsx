@@ -19,6 +19,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { collection, doc, writeBatch } from 'firebase/firestore';
 import type { Room, RoomPlayer } from '@/lib/types';
 import { Separator } from '@/components/ui/separator';
+import { isStaff } from '@/lib/permissions';
 
 const createRoomSchema = z.object({
   roomName: z.string().min(3, 'El nombre de la sala debe tener al menos 3 caracteres'),
@@ -42,8 +43,12 @@ export default function CreateRoomPage() {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    if (!isUserLoading && !user) {
+    if (isUserLoading) return;
+    if (!user) {
       router.push('/');
+    } else if (!isStaff(user)) {
+      // Only admins and moderators can create rooms
+      router.push('/dashboard');
     }
   }, [isUserLoading, user, router]);
 

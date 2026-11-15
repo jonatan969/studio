@@ -3,8 +3,10 @@ export interface User {
     email: string;
     nickname: string;
     photoURL: string | null;
-    role?: 'admin' | 'user';
+    role?: UserRole;
 }
+
+export type UserRole = 'admin' | 'moderator' | 'user';
 
 export interface Character {
     id: string;
