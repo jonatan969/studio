@@ -154,6 +154,7 @@ export default function AdminPage() {
                 image: '',
                 superArts: [
                   { id: `sa-${uuidv4()}`, characterId: '', name: '', description: '', image: '', color: 'red', roman: 'I' },
+                  { id: `sa-${uuidv4()}`, characterId: '', name: '', description: '', image: '', color: 'yellow', roman: 'II' },
                   { id: `sa-${uuidv4()}`, characterId: '', name: '', description: '', image: '', color: 'blue', roman: 'III' },
                 ]
             });
