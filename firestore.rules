@@ -1,8 +1,100 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+
+    // ---------- Helpers ----------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Rango del usuario que hace la petición ('admin' | 'moderator' | 'user')
+    function myRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'user');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && myRole() == 'admin';
+    }
+
+    // Administrador o moderador
+    function isStaff() {
+      return isSignedIn() && myRole() in ['admin', 'moderator'];
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function isRoomOwner(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId)).data.adminId == request.auth.uid;
+    }
+
+    // ---------- Usuarios ----------
+    match /users/{userId} {
+      allow read: if isSignedIn();
+
+      // Al registrarse nadie puede asignarse un rango distinto de 'user'
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.get('role', 'user') == 'user';
+
+      // Cada usuario edita solo su apodo y foto.
+      // El admin solo puede cambiar el rango de otros entre 'user' y 'moderator'.
+      allow update: if
+        (isSignedIn() && request.auth.uid == userId
+          && changedKeys().hasOnly(['nickname', 'photoURL']))
+        || (isAdmin() && request.auth.uid != userId
+          && resource.data.get('role', 'user') != 'admin'
+          && changedKeys().hasOnly(['role'])
+          && request.resource.data.role in ['user', 'moderator']);
+
+      allow delete: if false;
+    }
+
+    // ---------- Personajes y Super Arts ----------
+    match /game_data/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- Salas ----------
+    match /rooms/{roomId} {
+      allow read: if isSignedIn();
+
+      // Solo admin/moderador crean salas, y quedan como dueños de la sala
+      allow create: if isStaff()
+        && request.resource.data.adminId == request.auth.uid;
+
+      // - Dueño de la sala y staff: cualquier cambio (menos cambiar de dueño).
+      // - Resto de jugadores: solo agregar mensajes al log o cancelar la sala
+      //   (la app la cancela sola si el dueño o un jugador se va a mitad del draft).
+      allow update: if isSignedIn()
+        && request.resource.data.adminId == resource.data.adminId
+        && (
+          isStaff()
+          || resource.data.adminId == request.auth.uid
+          || (changedKeys().hasOnly(['log', 'phase', 'turnEndsAt'])
+              && (request.resource.data.phase == resource.data.phase
+                  || request.resource.data.phase == 'CANCELED'))
+        );
+
+      allow delete: if isStaff();
+
+      // Jugadores dentro de la sala (el ID del documento es el UID)
+      match /players/{userId} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() && request.auth.uid == userId;
+        allow delete: if isSignedIn() && (request.auth.uid == userId || isStaff());
+      }
+
+      // Elecciones del draft (el ID del documento es el UID del jugador)
+      match /picks/{userId} {
+        allow read: if isSignedIn();
+        // El dueño de la sala también escribe aquí cuando auto-elige por tiempo
+        allow create, update: if isSignedIn()
+          && (request.auth.uid == userId || isRoomOwner(roomId));
+        allow delete: if isSignedIn() && (request.auth.uid == userId || isStaff());
+      }
     }
   }
 }
